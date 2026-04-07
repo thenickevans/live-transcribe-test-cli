@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Wrapper script — runs transcribe.py using the project's virtual environment.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+if [ ! -d "$SCRIPT_DIR/venv" ]; then
+    echo "Virtual environment not found. Run setup first:"
+    echo "  $SCRIPT_DIR/setup.sh"
+    exit 1
+fi
+
+exec "$SCRIPT_DIR/venv/bin/python" "$SCRIPT_DIR/transcribe.py" "$@"
