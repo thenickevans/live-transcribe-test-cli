@@ -314,21 +314,43 @@ def main():
     speech_buffer = []
     silent_chunks = 0
     is_speaking = False
-    # For non-VAD mode: accumulate small chunks into chunk_seconds-sized blocks
     novad_buffer = []
+    indicator_showing = [False]
+
+    def show_recording_indicator(buffered_seconds):
+        """Show live recording indicator with elapsed time."""
+        sys.stdout.write(f"\r\033[K  \033[31m●\033[0m recording... {buffered_seconds:.1f}s")
+        sys.stdout.flush()
+        indicator_showing[0] = True
+
+    def clear_indicator():
+        """Clear any live indicator from the current line."""
+        if indicator_showing[0]:
+            sys.stdout.write("\r\033[K")
+            sys.stdout.flush()
+            indicator_showing[0] = False
 
     def transcribe_audio(audio_data):
-        """Transcribe audio and print results."""
+        """Transcribe audio and print results with timestamp."""
+        clear_indicator()
+
         min_samples = settings.sample_rate // 4  # 250ms minimum
         if len(audio_data) < min_samples:
             return
+
+        # Show transcribing state
+        sys.stdout.write(f"\r\033[K  \033[33m⟳\033[0m transcribing...")
+        sys.stdout.flush()
+
         segments, _ = whisper_holder["model"].transcribe(
             audio_data, language=settings.language
         )
         for segment in segments:
             text = segment.text.strip()
             if text:
-                print(f"\r\033[K{text}", flush=True)
+                ts = time.strftime("%H:%M:%S")
+                sys.stdout.write(f"\r\033[K\033[90m[{ts}]\033[0m {text}\r\n")
+                sys.stdout.flush()
 
     # Always use small blocksize so we can switch modes on the fly
     with sd.InputStream(
@@ -343,6 +365,7 @@ def main():
                 # Check for hotkey presses (non-blocking)
                 while not key_queue.empty():
                     ch = key_queue.get_nowait()
+                    clear_indicator()
                     if handle_hotkey(ch, settings, whisper_holder, key_queue):
                         raise KeyboardInterrupt
 
@@ -362,6 +385,8 @@ def main():
                         speech_buffer.append(chunk)
                         silent_chunks = 0
                         is_speaking = True
+                        buffered_s = len(speech_buffer) * settings.vad_chunk_samples / settings.sample_rate
+                        show_recording_indicator(buffered_s)
                     elif is_speaking:
                         speech_buffer.append(chunk)
                         silent_chunks += 1
@@ -375,14 +400,18 @@ def main():
                     # Non-VAD mode: fixed-size chunks
                     novad_buffer.append(chunk)
                     buffered_seconds = len(novad_buffer) * settings.vad_chunk_samples / settings.sample_rate
+                    show_recording_indicator(buffered_seconds)
                     if buffered_seconds >= settings.chunk_seconds:
                         audio_data = np.concatenate(novad_buffer)
                         # Skip silent chunks
                         if np.max(np.abs(audio_data)) > 0.01:
                             transcribe_audio(audio_data)
+                        else:
+                            clear_indicator()
                         novad_buffer.clear()
 
         except KeyboardInterrupt:
+            clear_indicator()
             # Flush any remaining audio
             remaining = speech_buffer if settings.vad_enabled else novad_buffer
             if remaining:
